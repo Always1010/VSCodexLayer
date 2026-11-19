@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { normalizePath, projectName, groupThreads, routeThreadId, loadAllThreads, ThreadActivity, navigationEdits, overlayNavigationEdits, selectArchiveThreads } from '../webview/core.mjs';
 import { AgentNavigation } from '../webview/agent-navigation.mjs';
 
-test('批量归档使用项目完整列表和固定顺序，隔离同名目录', () => {
+test('批量归档使用项目完整列表和问答顺序，隔离同名目录', () => {
   const threads = Array.from({ length: 8 }, (_, index) => ({ id: `t${index}`, cwd: 'D:/A/Project', title: `聊天 ${index}`, createdAt: index + 1 }));
   threads.push({ id: 'other', cwd: 'D:/B/Project', title: '其他项目', createdAt: 100 });
   assert.deepEqual(selectArchiveThreads(threads, normalizePath('D:/A/Project')).map((thread) => thread.id),
@@ -13,6 +13,7 @@ test('批量归档使用项目完整列表和固定顺序，隔离同名目录',
   assert.deepEqual(selectArchiveThreads(threads, '/missing'), []);
   const key = normalizePath('D:/A/Project');
   assert.deepEqual(selectArchiveThreads(threads, key, 't5').map((thread) => thread.id), ['t4', 't3', 't2', 't1', 't0']);
+  assert.deepEqual(selectArchiveThreads(threads, key, 't5', { t0: 10_000 }).map((thread) => thread.id), ['t4', 't3', 't2', 't1']);
   assert.deepEqual(selectArchiveThreads(threads, key, 't0'), []);
   assert.deepEqual(selectArchiveThreads(threads, key, 'other'), []);
   assert.deepEqual(selectArchiveThreads(threads, key, 'removed'), []);
@@ -197,19 +198,23 @@ test('手动项目合并历史、工作区和置顶，移除登记只影响无�
   assert.ok(groupThreads(threads, folders, { pinnedProjects }).every((group) => !group.registered));
 });
 
-test('聊天按创建时间从新到旧固定，活动、标题、分页顺序和搜索不改变位置', () => {
+test('聊天按最近问答排序，元数据更新和搜索不改变相对位置', () => {
   const threads = [
     { id: 'c', title: '聊天 C', cwd: '/b/Project', createdAt: 30, updatedAt: 30 },
-    { id: 'a', title: '聊天 A', cwd: '/b/Project', createdAt: 10, updatedAt: 100 },
+    { id: 'a', title: '聊天 A', cwd: '/b/Project', createdAt: 10, updatedAt: 100, recencyAt: 25 },
     { id: 'b', title: '聊天 B', cwd: '/b/Project', createdAt: 20, updatedAt: 20 },
     { id: 'other', title: '其他', cwd: '/a/Project', createdAt: 1, updatedAt: 1 },
   ];
   const ids = (values, options) => groupThreads(values, [], options).find((group) => group.path === '/b/Project').threads.map((thread) => thread.id);
-  assert.deepEqual(ids(threads), ['c', 'b', 'a']);
+  assert.deepEqual(ids(threads), ['c', 'a', 'b']);
   const changed = threads.map((thread) => thread.id === 'b' ? { ...thread, updatedAt: 9999, status: 'active', title: '聊天 B 改名' } : thread).reverse();
-  assert.deepEqual(ids(changed), ['c', 'b', 'a']);
-  assert.deepEqual(ids(changed, { query: '聊天' }), ['c', 'b', 'a']);
-  assert.deepEqual(ids([...changed, { id: 'd', title: '新增', cwd: '/b/Project', createdAt: 40 }]), ['d', 'c', 'b', 'a']);
+  assert.deepEqual(ids(changed), ['c', 'a', 'b']);
+  assert.deepEqual(ids(changed, { query: '聊天' }), ['c', 'a', 'b']);
+  const lastMessageAt = { b: 30_001, a: 1_000 };
+  assert.deepEqual(ids(changed, { lastMessageAt }), ['b', 'c', 'a']);
+  assert.deepEqual(ids(changed, { lastMessageAt, query: '聊天' }), ['b', 'c', 'a']);
+  assert.deepEqual(ids([...changed, { id: 'd', title: '新增', cwd: '/b/Project', createdAt: 40 }], { lastMessageAt }), ['d', 'b', 'c', 'a']);
+  assert.deepEqual(ids(changed, { lastMessageAt: { a: 30_000, b: 30_000 } }), ['c', 'b', 'a'], '同一时刻优先按创建时间排序');
   assert.deepEqual(ids(changed.filter((thread) => thread.id !== 'b')), ['c', 'a']);
   assert.deepEqual(groupThreads(changed).map((group) => group.path), ['/a/Project', '/b/Project'], '同名项目按路径固定，不随活动移动');
   const uncertain = [
@@ -224,12 +229,13 @@ test('读取全部分页并去重，拒绝循环游标和中途取消', async ()
   const calls = [];
   const result = await loadAllThreads(async (cursor) => {
     calls.push(cursor);
-    return cursor === null ? { data: [{ id: 'a', updatedAt: 2 }], nextCursor: 'more' }
-      : { data: [{ id: 'a', updatedAt: 1 }, { id: 'b' }], nextCursor: null };
+    return cursor === null ? { data: [{ id: 'a', updatedAt: 2, recencyAt: 1 }], nextCursor: 'more' }
+      : { data: [{ id: 'a', updatedAt: 1, recencyAt: 2 }, { id: 'b' }], nextCursor: null };
   });
   assert.deepEqual(calls, [null, 'more']);
   assert.equal(result.length, 2);
   assert.equal(result[0].updatedAt, 2);
+  assert.equal(result[0].recencyAt, 2, '重复条目的活动时间取较新的值');
   await assert.rejects(loadAllThreads(async () => ({ data: [], nextCursor: 'repeated' })), /游标异常/);
   const controller = new AbortController();
   await assert.rejects(loadAllThreads(async () => {

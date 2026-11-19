@@ -39,7 +39,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 *{box-sizing:border-box}html,body,#root{margin:0;height:100%;width:100%}body{font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#fff;color:#282828}#root{display:flex;flex-direction:column;padding:24px;background:inherit}header{font-size:14px}article{flex:1;padding:40px 5%;line-height:1.8}article h1{font-size:22px}article p{max-width:600px;color:#777}textarea{width:100%;height:100px;padding:18px;border:1px solid #ddd;border-radius:20px;font:inherit;resize:none;background:inherit;color:inherit}.note{font-size:11px;color:#888;margin-top:8px}
 </style>
 <script>
-window.mockThreads=${JSON.stringify(threads)};window.mockState={revision:0,mode:'all',width:250,groups:[],collapsed:null,disabled:false,pinnedProjects:[],unread:[],unreadTurns:{}};window.mockRegistry={revision:0,projects:[]};window.mockPickedFolder=null;window.mockCannotOpen=false;window.mockSaveFailure=false;window.mockCopiedPath=null;window.mockRequests=[];window.mockRoute='/';window.mockDrafts={'/':'未发送的草稿','/local/thread-8':'历史聊天自己的草稿'};window.mockSubmissions=0;window.mockDelayIndex=false;window.mockUnindexed=[];window.mockUnavailable=new Set();let acquired=false;
+window.mockThreads=${JSON.stringify(threads)};window.mockState={revision:0,mode:'all',width:250,groups:[],collapsed:null,disabled:false,pinnedProjects:[],unread:[],unreadTurns:{},lastMessageAt:{}};window.mockRegistry={revision:0,projects:[]};window.mockPickedFolder=null;window.mockCannotOpen=false;window.mockSaveFailure=false;window.mockCopiedPath=null;window.mockRequests=[];window.mockRoute='/';window.mockDrafts={'/':'未发送的草稿','/local/thread-8':'历史聊天自己的草稿'};window.mockSubmissions=0;window.mockDelayIndex=false;window.mockUnindexed=[];window.mockUnavailable=new Set();let acquired=false;
 window.mockAgents=[];
 window.mockDraftKey=path=>{const url=new URL(path,location.origin);return __vscodexLayerBridge.projectRoute(url.pathname,url.pathname,url.search)?.vclDraftKey??path};
 window.mockNavigate=path=>{mockRoute=path;__vscodexLayerBridge.observeRoute(path);document.querySelector('#native-title').textContent=path==='/'?'':mockThreads.find(t=>'/local/'+t.id===path)?.title??'新聊天';const previous=document.querySelector('#native-composer');const next=previous.cloneNode();next.value=mockDrafts[mockDraftKey(path)]??'';next.oninput=()=>{mockDrafts[mockDraftKey(mockRoute)]=next.value};previous.replaceWith(next);document.querySelector('[data-vcl-home-history]').hidden=path!=='/'};
@@ -75,6 +75,10 @@ if(message.method==='list'&&mockHoldView===(message.params.archived?'archived':'
 <script type="module">
 import {overlayNavigationEdits} from '/webview/core.mjs';
 window.mockApplyOperations=overlayNavigationEdits;
+window.mockMessageAt=(threadId,at)=>{
+ mockState.lastMessageAt[threadId]=at;mockState.revision++;
+ window.postMessage({type:'vscodex-layer/event',event:{type:'navigation-state-changed',state:structuredClone(mockState)}},location.origin);
+};
 let mockTurnSequence=0;
 window.addEventListener('message',message=>{
  const event=message.data?.event;if(event?.type!=='thread-activity'||event.__mockCanonical||!['started','completed'].includes(event.phase))return;
@@ -244,15 +248,19 @@ try {
     await waitFor(`document.querySelector('[data-action="vcl-archive-below"]')`);
     await assertBrowser(`document.querySelector('[data-action="vcl-archive-below"]').disabled`, '最后一条聊天仍可归档下方');
     await evaluate(`document.querySelector('.mock-native-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      mockMessageAt('batch-1',3020000);
       document.querySelector('.vcl-input').value='批次聊天5';document.querySelector('.vcl-input').dispatchEvent(new Event('input'));mockNavigate('/local/batch-8');openChatBelow('batch-5')`);
     await waitFor(`document.querySelector('[data-action="vcl-archive-below"]')`);
     await evaluate(`document.querySelector('[data-action="vcl-archive-below"]').click()`);
     await waitFor(`document.querySelector('dialog[open]')`);
-    await assertBrowser(`document.getElementById('vcl-batch-description').textContent.includes('下方的 5 条')&&document.getElementById('vcl-batch-description').textContent.includes('保留')&&mockRoute==='/local/batch-8'`, '下方范围未覆盖搜索隐藏项或误切换右侧');
+    await assertBrowser(`document.getElementById('vcl-batch-description').textContent.includes('下方的 4 条')&&document.getElementById('vcl-batch-description').textContent.includes('保留')&&mockRoute==='/local/batch-8'`, '下方范围未按最近问答排序、遗漏搜索隐藏项或误切换右侧');
+    await evaluate(`mockMessageAt('batch-2',3021000);document.querySelector('.vcl-input').value='';
+      document.querySelector('.vcl-input').dispatchEvent(new Event('input'))`);
+    await waitFor(`document.querySelector('[data-vcl-key="project:d:/batch/project"]').closest('.vcl-project').querySelector('.vcl-thread')?.dataset.vclKey==='thread:batch-2'`);
     await evaluate(`document.querySelector('[data-action="confirm-batch-archive"]').click()`);
-    await waitFor(`document.querySelector('.vcl-project-notice').textContent.includes('已归档 5 条')`);
-    await assertBrowser(`mockBatchCalls.join(',')==='batch-4,batch-3,batch-2,batch-1,batch-0'
-      &&mockThreads.some(t=>t.id==='batch-5')&&mockThreads.filter(t=>t.cwd==='D:/Batch/Project').length===4&&mockRoute==='/local/batch-8'`, '归档下方包含基准聊天、上方聊天或顺序错误');
+    await waitFor(`document.querySelector('.vcl-project-notice').textContent.includes('已归档 4 条')`);
+    await assertBrowser(`mockBatchCalls.join(',')==='batch-4,batch-3,batch-2,batch-0'
+      &&mockThreads.some(t=>t.id==='batch-5')&&mockThreads.filter(t=>t.cwd==='D:/Batch/Project').length===5&&mockRoute==='/local/batch-8'`, '归档下方没有固定确认时看到的范围');
     await evaluate(`mockBatchCalls=[]`);
     await evaluate(`window.openProjectArchive=key=>{
       document.querySelector('[data-vcl-key="project:'+key+'"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
@@ -357,7 +365,7 @@ try {
     await assertBrowser(`document.querySelectorAll('.vcl-thread').length===15
       &&JSON.stringify(chatKeys(currentKey))===JSON.stringify(['thread:thread-7','thread:thread-6','thread:thread-5','thread:thread-4','thread:thread-3'])
       &&headingView(currentKey).querySelector('.vcl-group-count').textContent==='8'
-      &&moreView(currentKey).textContent.includes('还有 3 条')`, '默认未按创建时间显示前五条或总数／剩余数错误');
+      &&moreView(currentKey).textContent.includes('还有 3 条')`, '缺少问答时间时未按创建时间显示前五条或计数错误');
     await assertBrowser(`headingView(currentKey).getAttribute('aria-expanded')==='true'
       &&headingView(currentKey).querySelector('.vcl-running')&&!document.querySelector('[data-vcl-key="thread:thread-0"]')`, '隐藏聊天的初始运行状态没有汇总到目录');
     await evaluate(`emitActivity('thread-1','completed')`);
@@ -387,7 +395,7 @@ try {
     await assertBrowser(`JSON.stringify(chatKeys(currentKey))===JSON.stringify(['thread:thread-0'])&&!moreView(currentKey)`, '搜索无法找到第五条之后的聊天');
     await evaluate(`searchFor('');mockNavigate('/local/thread-0')`);
     await waitFor(`document.querySelector('[data-vcl-key="thread:thread-0"]')?.getAttribute('aria-current')==='page'`);
-    await assertBrowser(`chatKeys(currentKey).length===8&&chatKeys(currentKey).at(-1)==='thread:thread-0'`, '切入隐藏聊天没有展开定位或改变了创建时间排序');
+    await assertBrowser(`chatKeys(currentKey).length===8&&chatKeys(currentKey).at(-1)==='thread:thread-0'`, '切入隐藏聊天没有展开定位或改变了排列位置');
     await evaluate(`moreView(currentKey).click();document.querySelector('[aria-label="刷新聊天列表"]').click()`);
     await waitFor(`!document.querySelector('[aria-label="刷新聊天列表"]').disabled`);
     await assertBrowser(`chatKeys(currentKey).length===5`, '主动收起后刷新因当前聊天被隐藏而再次强制展开');
@@ -400,6 +408,14 @@ try {
     await evaluate(`moreView(currentKey).click();document.documentElement.dataset.theme='dark'`);
     await assertBrowser(`moreView(currentKey).getBoundingClientRect().height===22`, '展开按钮没有沿用紧凑行高');
     await screenshot('navigation-more-dark.png');
+    await evaluate(`window.listRequestsBeforeMessage=mockRequests.filter(request=>request.method==='list').length;
+      mockMessageAt('thread-0',1100001)`);
+    await waitFor(`chatKeys(currentKey)[0]==='thread:thread-0'`);
+    await assertBrowser(`chatKeys(currentKey).length===5&&mockRoute==='/local/thread-1'
+      &&mockRequests.filter(request=>request.method==='list').length===listRequestsBeforeMessage`, '新问答改变当前聊天、展开状态或触发额外分页');
+    await evaluate(`document.querySelector('[aria-label="刷新聊天列表"]').click()`);
+    await waitFor(`!document.querySelector('.vcl-loading')`);
+    await assertBrowser(`chatKeys(currentKey)[0]==='thread:thread-0'`, '旧分页覆盖了问答时间');
     await evaluate(`mockNavigate('/');mockRegistry={revision:mockRegistry.revision+1,projects:[{path:'D:/Empty'}]};
       window.postMessage({type:'vscodex-layer/event',event:{type:'projects-changed',...mockRegistry}},location.origin);
       mockThreads=[...Array.from({length:5},(_,i)=>({id:'five-'+i,title:'五条 '+i,cwd:'D:/Five',createdAt:100+i,status:'idle'})),
@@ -419,18 +435,20 @@ try {
     await assertBrowser(`chatKeys('d:/six').length===6`, '新聊天入列未保持已展开选择或未出现在顶部');
     await evaluate(`moreView('d:/six').click()`);
     await assertBrowser(`chatKeys('d:/six').length===5&&moreView('d:/six').textContent.includes('还有 1 条')`, '新增后收起的剩余数错误');
+    await evaluate(`mockMessageAt('six-0',4100000)`);
+    await waitFor(`chatKeys('d:/six')[0]==='thread:six-0'`);
     await evaluate(`moreView('d:/six').click();document.querySelector('[aria-label="返回原版界面"]').click()`);
     await waitFor(`document.getElementById('vcl-launcher')`);
     await evaluate(`document.getElementById('vcl-launcher').click()`);
     await waitFor(`document.querySelector('.vcl-count').textContent.includes('11 个聊天')`);
-    await assertBrowser(`chatKeys('d:/six').length===5&&moreView('d:/six').getAttribute('aria-expanded')==='false'`, '重新打开面板没有恢复默认五条');
+    await assertBrowser(`chatKeys('d:/six').length===5&&chatKeys('d:/six')[0]==='thread:six-0'&&moreView('d:/six').getAttribute('aria-expanded')==='false'`, '重新打开面板没有恢复默认五条或问答顺序');
     await evaluate(`document.getElementById('vcl-archive').click()`);
     await waitFor(`document.querySelector('.vcl-count').textContent.includes('61 个已归档聊天')&&!document.querySelector('.vcl-loading')`);
     await assertBrowser(`document.querySelectorAll('.vcl-archived-thread').length===61&&!document.querySelector('.vcl-show-more')`, '普通列表限制改变了归档显示');
     await evaluate(`document.getElementById('vcl-archive-back').click();const separator=document.querySelector('[role=separator]');
       for(let i=0;i<7;i++)separator.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
     await assertBrowser(`moreView('d:/six').getBoundingClientRect().right<=document.getElementById('vcl-navigation').getBoundingClientRect().right`, '窄导航下展开按钮溢出');
-    console.log('五条聊天专项无头检查通过：默认排序与完整计数、隐藏状态汇总、键盘展开与焦点、项目独立选择、目录折叠与刷新、搜索、隐藏当前聊天定位、已读隔离、零／五／六条边界、增删更新、重开重置、归档隔离和窄导航布局。');
+    console.log('五条聊天专项无头检查通过：最近问答排序、完整计数、隐藏状态汇总、键盘展开与焦点、项目独立选择、目录折叠与刷新、搜索、隐藏当前聊天定位、已读隔离、零／五／六条边界、增删更新、重开和归档隔离。');
   } else if (agentsOnly) {
     await evaluate(`window.mockAgents=[{id:'agent-history',parentThreadId:'thread-0',title:'History',status:'active'},
       {id:'agent-status',parentThreadId:'thread-0',title:'Status',status:'idle'},

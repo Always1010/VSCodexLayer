@@ -167,7 +167,7 @@ class Navigation {
       if (!thread) return null;
       const group = { key: normalizePath(thread.cwd), name: projectName(thread.cwd), path: thread.cwd };
       return { enabled: !this.disposed && !this.batchArchive && this.hasLoaded && !this.loading
-        && selectArchiveThreads(this.threads, group.key, threadId).length > 0,
+        && selectArchiveThreads(this.threads, group.key, threadId, this.state.lastMessageAt).length > 0,
       onSelect: () => {
         this.dismissNativeMenu(); this.closeMenuAnchor(); this.archiveProject(group, threadId);
       } };
@@ -456,7 +456,7 @@ class Navigation {
     if (document.querySelector('[role="dialog"], [aria-modal="true"]')) {
       this.showError(new Error('请先完成或关闭当前对话框，再批量归档。')); return;
     }
-    const threads = selectArchiveThreads(this.threads, group.key, belowId).map((thread) => ({ ...thread }));
+    const threads = selectArchiveThreads(this.threads, group.key, belowId, this.state.lastMessageAt).map((thread) => ({ ...thread }));
     if (!threads.length) return;
     const batch = { threads, cancelled: false }; this.batchArchive = batch;
     const pivot = belowId === undefined ? null : this.threads.find((thread) => thread.id === belowId);
@@ -550,7 +550,7 @@ class Navigation {
   revealThread(thread) {
     const key = normalizePath(thread.cwd);
     this.closed.delete(key);
-    const group = groupThreads(this.threads, this.info.folders).find((item) => item.key === key);
+    const group = groupThreads(this.threads, this.info.folders, { lastMessageAt: this.state.lastMessageAt }).find((item) => item.key === key);
     if (group?.threads.findIndex((item) => item.id === thread.id) >= DEFAULT_VISIBLE_THREADS) this.expandedProjects.add(key);
   }
   async newProjectChat(cwd) {
@@ -595,6 +595,7 @@ class Navigation {
           } else {
             merged.set(id, { ...listed, ...pending,
               createdAt: Number.isFinite(pending.createdAt) && pending.createdAt > 0 ? pending.createdAt : listed?.createdAt ?? pending.createdAt,
+              recencyAt: Math.max(listed?.recencyAt ?? 0, pending.recencyAt ?? 0),
               cwd: pending.cwd ?? listed?.cwd ?? null,
               title: pending.title === '未命名聊天' && listed ? listed.title : pending.title });
           }
@@ -705,6 +706,7 @@ class Navigation {
       mode: archived ? target.mode : this.state.mode, query, archived,
       pinnedProjects: archived ? [] : this.state.pinnedProjects,
       registeredProjects: archived ? [] : this.registry.projects,
+      lastMessageAt: this.state.lastMessageAt,
     });
     const fragment = document.createDocumentFragment(); let visibleThreads = 0;
     this.projectContext.textContent = archived ? '恢复后可继续聊天' : this.projectCwd === null ? '' : `新聊天 · ${projectName(this.projectCwd)}`;

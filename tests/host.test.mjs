@@ -345,10 +345,12 @@ test('同面板导航，只读取聊天摘要，不接管官方消息', async (t
   f.send('list', { cursor: 'next-page' }); await flush();
   assert.equal(f.requests[0][2], 'thread/list');
   assert.equal(f.requests[0][3].cursor, 'next-page');
-  f.callbacks().onResult({ id: f.requests[0][1], result: { data: [{ id: 'one', name: 'Title', cwd: 'D:\\Project', turns: ['secret'] }], nextCursor: null } });
+  f.callbacks().onResult({ id: f.requests[0][1], result: { data: [{ id: 'one', name: 'Title', cwd: 'D:\\Project',
+    recencyAt: 12, turns: ['secret'] }], nextCursor: null } });
   await flush();
   const result = f.messages.at(-1).result;
   assert.equal(result.data[0].title, 'Title');
+  assert.equal(result.data[0].recencyAt, 12);
   assert.equal('turns' in result.data[0], false);
   assert.equal(f.requests.length, 1);
   for (const path of ['/', '/extension/panel/new']) {
@@ -356,6 +358,34 @@ test('同面板导航，只读取聊天摘要，不接管官方消息', async (t
     assert.deepEqual(f.messages.at(-2), { type: 'navigate-to-route', path });
   }
   assert.equal(f.requests.length, 1, '返回空白页不能创建聊天');
+});
+
+test('最近问答时间跨面板保存，忽略进度和迟到通知', async (t) => {
+  const values = new Map();
+  const store = { get: (key) => values.get(key), update: (key, value) => values.set(key, value) };
+  const a = fixture(process.platform, store), b = fixture(process.platform, store);
+  t.after(() => { a.host.dispose(); b.host.dispose(); });
+  const message = (type, id, completedAtMs, phase) => ({ method: 'item/completed', params: {
+    threadId: 'old', turnId: 'turn', completedAtMs, item: { type, id, phase, text: 'private text' },
+  } });
+  const input = message('userMessage', 'question', 12_001);
+  a.notify(input); b.notify(input);
+  assert.deepEqual((await b.request('init')).result.state.lastMessageAt, { old: 12_001 });
+  const reply = message('agentMessage', 'answer', 13_001, 'final_answer');
+  b.notify(reply); a.notify(reply);
+  a.notify(message('agentMessage', 'progress', 15_001, 'commentary'));
+  b.notify(message('commandExecution', 'tool', 16_001));
+  b.notify(input);
+  a.notify({ method: 'thread/name/updated', params: { threadId: 'old', threadName: '改名' } });
+  await b.request('save-state', { operations: [{ type: 'set', key: 'width', value: 270 }] });
+  const reopened = fixture(process.platform, { ...store });
+  t.after(() => reopened.host.dispose());
+  assert.deepEqual((await reopened.request('init')).result.state.lastMessageAt, { old: 13_001 });
+  assert.equal(a.messages.filter(({ event }) => event?.type === 'navigation-state-changed').length, 3, '两次有效问答和一次偏好修改各广播一次');
+  assert.equal(JSON.stringify([...a.messages, ...b.messages]).includes('private text'), false);
+  assert.equal(a.requests.length + b.requests.length, 0);
+  reopened.notify({ method: 'thread/deleted', params: { threadId: 'old' } });
+  assert.deepEqual((await reopened.request('init')).result.state.lastMessageAt, {});
 });
 
 test('归档列表独立分页并限制筛选类型，沿用宿主连接且不恢复聊天', async (t) => {

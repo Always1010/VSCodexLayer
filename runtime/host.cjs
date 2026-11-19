@@ -11,6 +11,7 @@ const PROJECTS_KEY = 'vscodexLayer.projects.v1';
 const projectStores = new WeakMap();
 const navigationStores = new WeakMap();
 const validId = (value) => typeof value === 'string' && /^[\w-]{1,200}$/.test(value);
+const validTimestamp = (value) => Number.isSafeInteger(value) && value > 0;
 
 function directoryKey(directory) {
   const resolved = path.resolve(directory);
@@ -45,6 +46,7 @@ function cleanState(value = {}) {
     revision: Number.isSafeInteger(value.revision) && value.revision >= 0 ? value.revision : 0,
     unreadTurns: Object.fromEntries(Object.entries(value.unreadTurns ?? {}).filter(([id, token]) => validId(id) && validId(token)).slice(-2000)),
     completedTurns: Object.fromEntries(Object.entries(value.completedTurns ?? {}).filter(([id, token]) => validId(id) && validId(token)).slice(-2000)),
+    lastMessageAt: Object.fromEntries(Object.entries(value.lastMessageAt ?? {}).filter(([id, time]) => validId(id) && validTimestamp(time))),
     mode: value.mode === 'current' ? 'current' : 'all',
     width: Math.min(420, Math.max(180, Number(value.width) || 250)),
     collapsed: typeof value.collapsed === 'boolean' ? value.collapsed : null,
@@ -67,6 +69,7 @@ function summary(thread) {
   return { id: thread.id, title: String(thread.name || thread.preview || '未命名聊天').replace(/\s+/g, ' ').slice(0, 200),
     cwd: typeof thread.cwd === 'string' ? thread.cwd : null,
     createdAt: Number(thread.createdAt) || 0, updatedAt: Number(thread.updatedAt) || 0,
+    ...(validTimestamp(thread.recencyAt) ? { recencyAt: thread.recencyAt } : {}),
     ...activityStatus(thread.status) };
 }
 
@@ -208,7 +211,7 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
   }
   let navigationStore = navigationStores.get(provider.globalState);
   if (!navigationStore) {
-    navigationStore = { queue: Promise.resolve(), listeners: new Set(), turns: new Map(), tokens: new WeakMap() };
+    navigationStore = { queue: Promise.resolve(), listeners: new Set(), turns: new Map(), tokens: new WeakMap(), legacyMessageTimes: new Map() };
     navigationStores.set(provider.globalState, navigationStore);
   }
   const stateChanged = (state) => post({ type: EVENT, event: { type: 'navigation-state-changed', state } });
@@ -226,6 +229,7 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
       if (disposed) throw new Error('聊天面板已关闭。');
       let state = cleanState(await provider.globalState.get(STATE_KEY));
       const turns = new Map(navigationStore.turns);
+      let changed = false;
       for (const edit of operations) {
         if (edit?.type === 'set' && ['mode', 'width', 'collapsed', 'disabled'].includes(edit.key)) {
           state = cleanState({ ...state, [edit.key]: edit.value });
@@ -244,6 +248,15 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
           if ((state.unreadTurns[edit.threadId] ?? null) === (edit.turnToken ?? null)) {
             state.unread = state.unread.filter((id) => id !== edit.threadId);
           }
+        } else if (internal && edit?.type === 'message-time' && validId(edit.threadId)) {
+          const previous = Number(state.lastMessageAt[edit.threadId]) || 0;
+          if (edit.at === null) {
+            if (!previous) continue;
+            delete state.lastMessageAt[edit.threadId];
+          } else {
+            if (!validTimestamp(edit.at) || edit.at <= previous) continue;
+            state.lastMessageAt = { ...state.lastMessageAt, [edit.threadId]: edit.at };
+          }
         } else if (internal && edit?.type === 'turn' && validId(edit.threadId) && validId(edit.turnToken)) {
           const previous = turns.get(edit.threadId);
           if (edit.phase === 'started' && state.completedTurns[edit.threadId] === edit.turnToken) continue;
@@ -259,7 +272,9 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
           if (edit.phase === 'completed' && !duplicate) state.unread.push(edit.threadId);
           else if (duplicate && wasUnread) state.unread.push(edit.threadId);
         } else throw new Error('导航状态操作无效。');
+        changed = true;
       }
+      if (!changed) return { saved: true, state };
       state = cleanState(state); state.revision += 1;
       await provider.globalState.update(STATE_KEY, state);
       navigationStore.turns = new Map([...turns].slice(-2000));
@@ -433,8 +448,10 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
   const changedMethods = new Set(['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived', 'thread/deleted',
     'thread/metadata/updated']);
   const replies = new Map();
-  const replyId = (item) => item?.type === 'agentMessage' && item.phase !== 'commentary'
-    && typeof item.id === 'string' && /^[\w-]{1,200}$/.test(item.id) ? item.id : null;
+  const replyId = (item) => item?.type === 'agentMessage' && item.phase !== 'commentary' && validId(item.id) ? item.id : null;
+  const saveMessageTime = (threadId, at) => changeState([{ type: 'message-time', threadId, at }], true).catch((error) => {
+    if (!disposed) post({ type: EVENT, event: { type: 'state-save-error', message: error.message } });
+  });
   disposables.push(provider.codexMcpConnection.registerInternalNotificationHandler((notification) => {
     const { method, params = {} } = notification;
     const threadId = method === 'thread/started' ? params.thread?.id : params.threadId;
@@ -451,13 +468,24 @@ exports.createLayerHost = function createLayerHost({ vscode, provider, webview, 
           status: method === 'turn/started' ? 'running' : params.turn?.status === 'completed' ? 'completed'
             : params.turn?.status === 'interrupted' ? 'interrupted' : params.turn?.status === 'failed' ? 'errored' : 'unknown' } });
       }
-    }
-    if (typeof threadId === 'string' && /^[\w-]{1,200}$/.test(threadId)) {
       if (method === 'turn/started') replies.delete(threadId);
-      if (method === 'item/completed' && typeof params.turnId === 'string'
-        && /^[\w-]{1,200}$/.test(params.turnId) && replyId(params.item)) {
-        replies.set(threadId, { turnId: params.turnId, itemId: replyId(params.item) });
+      if (method === 'item/completed' && validId(params.turnId)) {
+        const itemId = replyId(params.item);
+        if (itemId) replies.set(threadId, { turnId: params.turnId, itemId });
+        if (itemId || params.item?.type === 'userMessage' && validId(params.item.id)) {
+          let at = params.completedAtMs;
+          if (!validTimestamp(at)) {
+            // Older servers omit item timing. Use the first receipt across panels.
+            const key = `${threadId}:${params.item.id}`;
+            const times = navigationStore.legacyMessageTimes;
+            at = times.get(key) ?? Date.now();
+            times.set(key, at);
+            if (times.size > 2000) times.delete(times.keys().next().value);
+          }
+          saveMessageTime(threadId, at);
+        }
       }
+      if (method === 'thread/deleted') saveMessageTime(threadId, null);
       let event;
       if (method === 'thread/status/changed' || method === 'thread/started') {
         event = { type: 'thread-activity', threadId, phase: 'status',

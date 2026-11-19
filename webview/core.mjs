@@ -40,7 +40,14 @@ function compareThreads(a, b, newestFirst = true) {
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-export function groupThreads(threads, folders = [], { mode = 'all', query = '', pinnedProjects = [], registeredProjects = [], archived = false } = {}) {
+function activityTime(thread, lastMessageAt) {
+  const messageAt = lastMessageAt[thread.id];
+  const recencyAt = Number.isFinite(thread.recencyAt) && thread.recencyAt > 0 ? thread.recencyAt : 0;
+  const createdAt = Number.isFinite(thread.createdAt) && thread.createdAt > 0 ? thread.createdAt : 0;
+  return Math.max(Number.isSafeInteger(messageAt) && messageAt > 0 ? messageAt : 0, recencyAt * 1000, createdAt * 1000);
+}
+
+export function groupThreads(threads, folders = [], { mode = 'all', query = '', pinnedProjects = [], registeredProjects = [], archived = false, lastMessageAt = {} } = {}) {
   const groups = new Map();
   const pins = new Map();
   const registered = new Set();
@@ -72,6 +79,9 @@ export function groupThreads(threads, folders = [], { mode = 'all', query = '', 
   }
   for (const group of groups.values()) group.current = current.has(group.key);
   const term = query.trim().toLocaleLowerCase();
+  const compare = archived
+    ? (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || compareThreads(a, b, false)
+    : (a, b) => activityTime(b, lastMessageAt) - activityTime(a, lastMessageAt) || compareThreads(a, b);
   return [...groups.values()]
     .filter((group) => mode !== 'current' || group.current)
     .filter((group) => !archived || group.threads.length > 0)
@@ -79,7 +89,7 @@ export function groupThreads(threads, folders = [], { mode = 'all', query = '', 
       const projectMatches = !term || `${group.name} ${group.path ?? ''}`.toLocaleLowerCase().includes(term);
       const visible = projectMatches ? group.threads : group.threads.filter((thread) => thread.title.toLocaleLowerCase().includes(term));
       return { ...group, registered: registered.has(group.key), pinned: pins.has(group.key), total: group.threads.length,
-        threads: [...visible].sort(archived ? (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || compareThreads(a, b, false) : compareThreads) };
+        threads: [...visible].sort(compare) };
     })
     .filter((group) => !term || `${group.name} ${group.path ?? ''}`.toLocaleLowerCase().includes(term) || group.threads.length)
     .sort((a, b) => Number(b.pinned) - Number(a.pinned)
@@ -94,8 +104,8 @@ export function routeThreadId(route) {
 }
 
 // Use the complete project list, independent of search and the five-row preview.
-export function selectArchiveThreads(threads, projectKey, belowId) {
-  const project = groupThreads(threads).find((group) => group.key === projectKey)?.threads ?? [];
+export function selectArchiveThreads(threads, projectKey, belowId, lastMessageAt) {
+  const project = groupThreads(threads, [], { lastMessageAt }).find((group) => group.key === projectKey)?.threads ?? [];
   if (belowId === undefined) return project;
   const index = project.findIndex((thread) => thread.id === belowId);
   return index < 0 ? [] : project.slice(index + 1);
@@ -191,7 +201,9 @@ export async function loadAllThreads(fetchPage, { signal, onPage = () => {} } = 
     for (const thread of page.data) {
       if (typeof thread?.id !== 'string') continue;
       const previous = threads.get(thread.id);
-      if (!previous || (thread.updatedAt || 0) >= (previous.updatedAt || 0)) threads.set(thread.id, thread);
+      const latest = !previous || (thread.updatedAt || 0) >= (previous.updatedAt || 0) ? thread : previous;
+      const recencyAt = Math.max(thread.recencyAt ?? 0, previous?.recencyAt ?? 0);
+      threads.set(thread.id, recencyAt > (latest.recencyAt ?? 0) ? { ...latest, recencyAt } : latest);
     }
     cursor = page.nextCursor ?? null;
     if (cursor !== null && (typeof cursor !== 'string' || !cursor || cursors.has(cursor))) {
