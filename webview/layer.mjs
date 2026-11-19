@@ -16,8 +16,9 @@ const icons = {
   agents: ['M8 4H4v4h4Z', 'M20 4h-4v4h4Z', 'M14 16h-4v4h4Z', 'M6 8v4h12V8', 'M12 12v4'],
   plus: ['M12 5v14', 'M5 12h14'],
   pin: ['M16 3l5 5-4 1-4 4-1 4-5-5 4-1 4-4Z', 'm2 22 5-5'],
+  projectPin: ['M7.5 3.3h9l-1.8 2.5v4.4l3.4 3.9v1.1H5.9v-1.1l3.4-3.9V5.8z', 'M12 15.5v5.8'],
+  projectPinned: ['M6.4 3h11.2v2.8h-2v4.9l2.9 3.3v1.4h-5.6L12 20l-.9-4.6H5.5V14l2.9-3.3V5.8h-2z', 'M6.5 21h11'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
-  chat: ['M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z'],
   folderPlus: ['M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z', 'M12 10v8', 'M8 14h8'],
   archive: ['M3 3h18v4H3Z', 'M5 7v14h14V7', 'M10 11h4'],
   restore: ['M3 10h5V5', 'M3 10a9 9 0 1 1 1 8', 'M12 7v5l3 2'],
@@ -73,12 +74,11 @@ class Navigation {
     const header = element('div', 'vcl-header');
     this.archiveBack = iconButton('back', '返回项目聊天', () => this.setView('active'));
     this.archiveBack.id = 'vcl-archive-back'; this.archiveBack.hidden = true;
-    this.heading = element('strong', 'vcl-heading', '项目聊天');
-    header.append(this.archiveBack, this.heading);
+    this.heading = element('strong', 'vcl-heading', '已归档聊天'); this.heading.hidden = true;
     this.refreshButton = iconButton('refresh', '刷新聊天列表', () => this.refresh());
     const toggle = iconButton('panel', '收起或展开项目导航 (Alt+/)', () => this.toggleNavigation());
     toggle.setAttribute('aria-keyshortcuts', 'Alt+/');
-    toggle.id = 'vcl-toggle'; header.append(this.refreshButton, toggle);
+    toggle.id = 'vcl-toggle';
     const controls = element('div', 'vcl-controls');
     const selectLabel = element('label', 'vcl-sr-only', '显示项目范围'); selectLabel.htmlFor = 'vcl-mode';
     this.mode = element('select', 'vcl-select'); this.mode.id = 'vcl-mode';
@@ -86,6 +86,7 @@ class Navigation {
       const option = element('option', '', label); option.value = value; this.mode.append(option);
     }
     this.mode.value = this.state.mode;
+    header.append(this.archiveBack, this.heading, selectLabel, this.mode, this.refreshButton, toggle);
     this.mode.addEventListener('change', () => {
       if (this.view === 'archived') this.archiveView.mode = this.mode.value;
       else { this.state.mode = this.mode.value; this.persist(); }
@@ -105,9 +106,10 @@ class Navigation {
     this.addProjectButton = iconButton('folderPlus', '添加项目文件夹', () => this.toggleProjectForm());
     this.addProjectButton.id = 'vcl-add-project'; this.addProjectButton.setAttribute('aria-expanded', 'false');
     this.addProjectButton.setAttribute('aria-controls', 'vcl-project-form');
-    const scopeRow = element('div', 'vcl-scope-row'); scopeRow.append(this.mode, this.addProjectButton);
+    const searchRow = element('div', 'vcl-search-row');
     search.append(icon('search'), this.search);
-    controls.append(selectLabel, scopeRow, this.buildProjectForm(), search, this.projectContext, this.projectNotice);
+    searchRow.append(search, this.addProjectButton);
+    controls.append(this.buildProjectForm(), searchRow, this.projectContext, this.projectNotice);
     this.status = element('div', 'vcl-status', '正在读取聊天…');
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     this.list = element('div', 'vcl-list'); this.list.setAttribute('aria-label', '项目和聊天');
@@ -217,7 +219,7 @@ class Navigation {
     this.projectForm.hidden = true; this.addProjectButton.setAttribute('aria-expanded', 'false');
     this.view = view;
     const archived = view === 'archived', target = this.cache(view);
-    this.heading.textContent = archived ? '已归档聊天' : '项目聊天';
+    this.heading.hidden = !archived;
     this.archiveBack.hidden = !archived; this.archiveButton.hidden = archived; this.addProjectButton.hidden = archived;
     this.mode.value = archived ? target.mode : this.state.mode;
     this.search.value = target.query;
@@ -772,7 +774,7 @@ class Navigation {
           row.type = 'button'; row.dataset.vclKey = `thread:${thread.id}`;
           row.title = `${thread.title}\n${thread.cwd || '未分类'}`;
           if (this.active === thread.id) row.setAttribute('aria-current', 'page');
-          row.append(icon('chat', 'vcl-chat-icon'), element('span', 'vcl-label', thread.title));
+          row.append(element('span', 'vcl-label', thread.title));
           const indicator = this.activity.indicator(thread);
           if (indicator) {
             row.append(this.activityDot(indicator)); row.title += `\n${indicator.label}`;
@@ -811,7 +813,8 @@ class Navigation {
         projectRow.append(readAll);
       }
       if (!archived && group.path) {
-        const pin = iconButton('pin', group.pinned ? '取消置顶项目' : '置顶项目', () => this.setProjectPin(group, !group.pinned));
+        const pin = iconButton(group.pinned ? 'projectPinned' : 'projectPin',
+          group.pinned ? '取消置顶项目' : '置顶项目', () => this.setProjectPin(group, !group.pinned));
         pin.dataset.vclKey = `pin:${group.key}`; pin.classList.add('vcl-project-pin');
         pin.classList.toggle('vcl-pinned', group.pinned); pin.setAttribute('aria-pressed', String(group.pinned));
         projectRow.append(pin);

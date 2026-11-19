@@ -579,11 +579,11 @@ try {
         for(let i=0;i<Math.abs(delta)/10;i++)separator.dispatchEvent(new KeyboardEvent('keydown',{key:delta<0?'ArrowLeft':'ArrowRight',bubbles:true}))}`);
       await evaluate(`projectHeading().focus()`);
       await assertBrowser(`document.getElementById('vcl-navigation').getBoundingClientRect().width===${width}
-        &&projectHeading().closest('.vcl-project-row').getBoundingClientRect().height===26
+        &&projectHeading().closest('.vcl-project-row').getBoundingClientRect().height===29
         &&projectHeading().querySelector('.vcl-label').getBoundingClientRect().width>0
         &&projectHeading().lastElementChild.getBoundingClientRect().right<=projectReadAll().getBoundingClientRect().left
         &&[...projectHeading().closest('.vcl-project-row').querySelectorAll('.vcl-icon-button')].every(button=>
-          Math.abs(projectHeading().getBoundingClientRect().y-button.getBoundingClientRect().y)<=1
+          Math.abs(projectHeading().getBoundingClientRect().y+projectHeading().offsetHeight/2-button.getBoundingClientRect().y-button.offsetHeight/2)<=1
           &&button.getBoundingClientRect().right<=document.getElementById('vcl-navigation').getBoundingClientRect().right)`, `${width} 像素导航下项目行换行、按钮溢出或遮住项目状态`);
     }
     await evaluate(`projectHeading().focus()`);
@@ -618,17 +618,28 @@ try {
     await assertBrowser(`!document.querySelector('.vcl-project-heading .vcl-activity,.vcl-project-read-all')`, '普通聊天状态或全部已读操作污染归档目录');
     console.log('活动状态专项无头检查通过：折叠汇总、运行与提醒保留、项目全部已读、搜索隐藏项、键盘焦点、保存失败重试、新轮次保护、项目隔离、无额外分页和归档隔离。');
   } else if (listOnly) {
-    await assertBrowser(`document.querySelector('.vcl-project-row').getBoundingClientRect().height===26
-      &&document.querySelector('.vcl-thread-row').getBoundingClientRect().height===22
+    await assertBrowser(`document.querySelector('.vcl-project-row').getBoundingClientRect().height===29
+      &&document.querySelector('.vcl-thread-row').getBoundingClientRect().height===23
       &&document.querySelector('.vcl-chat-more').getBoundingClientRect().height===22`, '目录、聊天或操作按钮没有采用确认的紧凑行高');
-    await assertBrowser(`getComputedStyle(document.querySelector('.vcl-project-row')).backgroundColor!=='rgba(0, 0, 0, 0)'
+    await assertBrowser(`document.querySelector('.vcl-heading').hidden&&document.querySelector('.vcl-header #vcl-mode')
+      &&document.querySelector('.vcl-search + #vcl-add-project')`, '项目筛选或添加入口位置错误');
+    await assertBrowser(`getComputedStyle(document.querySelector('.vcl-project-row')).backgroundColor==='rgba(0, 0, 0, 0)'
       &&getComputedStyle(document.querySelector('.vcl-threads')).borderInlineStartStyle==='solid'
-      &&document.querySelector('.vcl-thread .vcl-chat-icon')`, '项目底色、聊天分支或对话图标缺失');
+      &&document.querySelector('.vcl-thread .vcl-label:first-child')`, '项目底色、聊天缩进或标题布局错误');
+    await evaluate(`document.querySelector('[data-vcl-key="pin:d:/other/project"]').click()`);
+    await waitFor(`document.querySelector('.vcl-project-pin.vcl-pinned')`);
+    await assertBrowser(`(() => {
+      const pinned=document.querySelector('.vcl-list .vcl-project:first-child');
+      const divider=getComputedStyle(pinned.nextElementSibling,'::before');
+      return pinned.querySelector('.vcl-project-pin[aria-pressed="true"]')
+        &&divider.height==='1px'&&divider.marginTop==='10px'&&divider.marginBottom==='10px';
+    })()`, '置顶项目与普通项目之间缺少分隔和留白');
     await assertBrowser(`document.querySelector('[data-vcl-key="thread:thread-0"] .vcl-running')
       &&getComputedStyle(document.querySelector('.vcl-running')).animationName==='vcl-spin'`, '进行中的聊天没有旋转加载圈');
     await screenshot('navigation-list-light.png');
     await evaluate(`document.documentElement.dataset.theme='dark';document.body.style.background='#181818';document.body.style.color='#eee'`);
-    await assertBrowser(`getComputedStyle(document.querySelector('.vcl-project-row')).backgroundColor!==getComputedStyle(document.getElementById('vcl-navigation')).backgroundColor`, '深色主题下目录与聊天没有视觉区分');
+    await assertBrowser(`getComputedStyle(document.querySelector('.vcl-project-pin.vcl-pinned svg')).transform==='none'
+      &&getComputedStyle(document.querySelector('.vcl-project-pin:not(.vcl-pinned) svg')).transform!=='none'`, '图钉未区分已置顶与普通项目');
     await screenshot('navigation-list-dark.png');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
     await assertBrowser(`getComputedStyle(document.querySelector('.vcl-running')).animationName==='none'`, '减少动态效果偏好没有停用旋转');
@@ -636,7 +647,7 @@ try {
     await waitFor(`document.querySelector('.vcl-archived-thread')&&!document.querySelector('.vcl-loading')`);
     await assertBrowser(`document.querySelector('.vcl-archived-thread').getBoundingClientRect().height>=60
       &&document.querySelector('.vcl-archived-thread .vcl-thread-meta')`, '紧凑样式挤压归档日期或恢复说明');
-    console.log('列表专项无头检查通过：目录 26px、聊天 22px、图标按钮、目录底色、缩进分支、浅深主题、旋转圈、减少动态效果和归档元数据。');
+    console.log('列表专项无头检查通过：目录 29px、聊天 23px、紧凑工具栏、置顶图钉与分隔、缩进分支、浅深主题、旋转圈、减少动态效果和归档元数据。');
   } else if (archiveOnly) {
     await evaluate(`document.querySelector('[data-vcl-key="thread:thread-0"]').click();
       window.beforeArchiveRoute=mockRoute;document.getElementById('native-composer').value='保留当前草稿';
@@ -651,7 +662,7 @@ try {
     await assertBrowser(`document.querySelector('[data-vcl-key="project:d:/wrk/vscodexlayer"]').closest('.vcl-project').querySelector('.vcl-thread').dataset.vclKey==='thread:archived-4'`, '归档未按最后更新时间排列');
     await screenshot('navigation-archived.png');
     await evaluate(`mockHoldView=null;mockHeldLists.splice(0).forEach(respond=>respond())`);
-    await assertBrowser(`document.querySelector('.vcl-heading').textContent==='已归档聊天'&&!document.querySelector('[data-vcl-key="thread:thread-0"]')`, '普通列表迟到响应覆盖了归档视图');
+    await assertBrowser(`document.querySelector('.vcl-heading:not([hidden])')?.textContent==='已归档聊天'&&!document.querySelector('[data-vcl-key="thread:thread-0"]')`, '普通列表迟到响应覆盖了归档视图');
     await evaluate(`{const search=document.querySelector('.vcl-input');search.value='归档聊天 60';search.dispatchEvent(new Event('input'))}`);
     await assertBrowser(`document.querySelector('[data-vcl-key="thread:archived-60"]')&&document.querySelector('.vcl-count').textContent.includes('1 个已归档聊天')`, '归档标题搜索失败');
     await evaluate(`document.getElementById('vcl-archive-back').click()`);
@@ -669,7 +680,7 @@ try {
     await waitFor(`!document.querySelector('[data-vcl-key="thread:archived-4"]')`);
     await assertBrowser(`mockRoute===beforeArchiveRoute&&document.querySelector('.vcl-project-notice [aria-label="查看已恢复的聊天"]')`, '仅恢复切换了当前聊天或遗漏查看入口');
     await evaluate(`document.querySelector('.vcl-project-notice [aria-label="查看已恢复的聊天"]').click()`);
-    await waitFor(`mockRoute==='/local/archived-4'&&document.querySelector('.vcl-heading').textContent==='项目聊天'`);
+    await waitFor(`mockRoute==='/local/archived-4'&&document.querySelector('.vcl-heading')?.hidden`);
     await assertBrowser(`document.getElementById('vcl-mode').value==='current'&&document.querySelector('.vcl-input').value==='设计'`, '查看恢复聊天丢失普通列表筛选');
     await evaluate(`document.getElementById('vcl-archive').click();mockHoldView='archived';document.querySelector('[aria-label="刷新已归档聊天"]').click()`);
     await waitFor(`mockHeldLists.length>0`);
@@ -689,11 +700,11 @@ try {
     await waitFor(`document.querySelector('.vcl-project-notice').textContent.includes('原生聊天加载失败')`);
     await assertBrowser(`!document.querySelector('[data-vcl-key="thread:archived-2"]')&&mockRoute==='/local/archived-4'`, '部分恢复被误报失败或加载失败仍切换聊天');
     await evaluate(`mockRestoreOpenError=false;document.querySelector('[data-vcl-key="thread:archived-1"]').click()`);
-    await waitFor(`mockRoute==='/local/archived-1'&&document.querySelector('.vcl-heading').textContent==='项目聊天'`);
+    await waitFor(`mockRoute==='/local/archived-1'&&document.querySelector('.vcl-heading')?.hidden`);
     await evaluate(`document.getElementById('vcl-archive').click();document.querySelector('[aria-label="返回原版界面"]').click()`);
     await waitFor(`document.getElementById('vcl-launcher')`);
     await evaluate(`document.getElementById('vcl-launcher').click()`);
-    await waitFor(`document.querySelector('.vcl-heading').textContent==='项目聊天'`);
+    await waitFor(`document.querySelector('.vcl-heading')?.hidden`);
     await assertBrowser(`!document.getElementById('vcl-archive').hidden`, '重开面板没有默认返回普通聊天');
     await evaluate(`document.getElementById('vcl-archive').click()`);
     await waitFor(`!document.querySelector('.vcl-loading')`);
