@@ -135,7 +135,8 @@ __vscodexLayerBridge.subscribeThreadMenu(()=>{
     if(trigger.dataset.state==='open'){close();return}
     trigger.dataset.state='open';trigger.setAttribute('aria-expanded','true');
     const menu=document.createElement('div');menu.className='mock-native-menu';menu.setAttribute('role','menu');
-    const rect=target.container.getBoundingClientRect();Object.assign(menu.style,{position:'fixed',left:Math.max(0,Math.min(rect.left,innerWidth-210))+'px',top:Math.max(0,Math.min(rect.bottom,innerHeight-180))+'px',width:'210px',padding:'8px',zIndex:100,background:'white',border:'1px solid #ddd'});
+    const rect=target.container.getBoundingClientRect();
+    Object.assign(menu.style,{position:'fixed',width:'210px',padding:'8px',zIndex:100,background:'white',border:'1px solid #ddd'});
     const nativeItems=[['rename-thread','重命名'],['share-thread','分享'],['copy-deeplink','复制深度链接'],['copy-conversation-markdown','复制为 Markdown'],['copy-working-directory','复制工作目录'],['archive-thread','归档'],['delete-thread','永久删除']].map(([id,label])=>({id,message:{defaultMessage:label}}));
     for(const item of __vscodexLayerBridge.filterThreadMenu(nativeItems,target.thread.id,target.token)){
       if(item.type==='separator')continue;const id=item.id,label=item.message.defaultMessage;
@@ -154,7 +155,12 @@ __vscodexLayerBridge.subscribeThreadMenu(()=>{
     menu.onkeydown=event=>{const buttons=[...menu.querySelectorAll('button')];const index=buttons.indexOf(document.activeElement);
       if(event.key==='Escape'){event.preventDefault();close()}
       if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();buttons[(index+(event.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus()}
-    };document.body.append(menu);menu.querySelector('button').focus();
+    };
+    document.body.append(menu);
+    const size=menu.getBoundingClientRect();
+    menu.style.left=Math.max(0,Math.min(rect.left,innerWidth-size.width))+'px';
+    menu.style.top=Math.max(0,Math.min(rect.bottom,innerHeight-size.height))+'px';
+    menu.querySelector('button').focus();
   };target.container.replaceChildren(trigger);
 });
 </script>
@@ -280,7 +286,7 @@ try {
     await evaluate(`openProjectArchive('d:/wrk/project')`);
     await assertBrowser(`document.querySelector('[data-action="archive-project"]').disabled&&!document.querySelector('dialog')&&mockBatchCalls.length===1`, '批量处理中可重复启动');
     await evaluate(`document.querySelector('.vcl-project-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`);
-    await assertBrowser(`document.activeElement.dataset.action==='copy-project-path'`, '项目菜单键盘焦点未跳过禁用项');
+    await assertBrowser(`document.activeElement.dataset.action==='pin-project'`, '项目菜单键盘焦点未跳过禁用项');
     await evaluate(`document.querySelector('.vcl-project-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await evaluate(`mockThreads.unshift({id:'new-during-batch',title:'批次开始后新建',cwd:'D:/WRK/Project',createdAt:9999});
       mockHoldBatch=false;finishBatch()`);
@@ -895,12 +901,18 @@ try {
   await assertBrowser(`document.getElementById('native-composer').value==='当前项目的草稿'`, '发送其他项目后当前项目草稿被清理');
   await evaluate(`mockThreads.push({id:'unclassified',title:'未分类聊天',cwd:null});document.querySelector('[aria-label="刷新聊天列表"]').click()`);
   await waitFor(`document.querySelector('[data-vcl-key="new:"]')?.disabled`);
+  await assertBrowser(`document.getElementById('vcl-mode').value==='all'
+    && Number(getComputedStyle(document.querySelector('[data-vcl-key="pin:d:/other/project"]')).opacity)>0
+    && document.querySelector('[data-vcl-key="pin:d:/other/project"]').getAttribute('aria-label')==='置顶项目'`, '全部项目的图钉在未置顶时不可见或缺少说明');
   await evaluate(`document.querySelector('[data-vcl-key="pin:d:/other/project"]').click()`);
   await waitFor(`mockState.pinnedProjects?.length===1`);
   await assertBrowser(`document.querySelector('.vcl-project-heading').dataset.vclKey==='project:d:/other/project'
     && document.querySelector('[data-vcl-key="pin:d:/other/project"]').getAttribute('aria-pressed')==='true'
     && new URL(mockRoute,location.origin).searchParams.get('vclProjectCwd')==='D:/WRK/VSCodexLayer'`, '置顶未生效或切换右侧聊天');
-  await evaluate(`document.querySelector('[data-vcl-key="pin:d:/wrk/project"]').click()`);
+  await evaluate(`window.openPinMenu=key=>document.querySelector('[data-vcl-key="project:'+key+'"]').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
+    openPinMenu('d:/wrk/project')`);
+  await assertBrowser(`document.querySelector('[data-action="pin-project"]').textContent==='置顶项目'`, '项目菜单缺少置顶入口');
+  await evaluate(`document.querySelector('[data-action="pin-project"]').click()`);
   await waitFor(`mockState.pinnedProjects?.length===2`);
   await assertBrowser(`[...document.querySelectorAll('.vcl-project-heading')].slice(0,2).map(n=>n.dataset.vclKey).join('|')==='project:d:/other/project|project:d:/wrk/project'`, '新置顶项目扰乱已有顺序');
   await evaluate(`document.querySelector('[aria-label="返回原版界面"]').click()`);
@@ -912,7 +924,9 @@ try {
   await evaluate(`mockThreads=mockThreads.filter(t=>t.cwd!=='D:/Other/Project');document.querySelector('[aria-label="刷新聊天列表"]').click()`);
   await waitFor(`document.querySelector('[data-vcl-key="project:d:/other/project"] .vcl-group-count')?.textContent==='0'`);
   await assertBrowser(`document.querySelector('[data-vcl-key="project:d:/other/project"]') && document.querySelector('[data-vcl-key="new:d:/other/project"]') && document.querySelector('[data-vcl-key="project:d:/other/project"] .vcl-group-count').textContent==='0'`, '置顶空项目丢失');
-  await evaluate(`document.querySelector('[data-vcl-key="pin:d:/other/project"]').click();document.querySelector('[data-vcl-key="pin:d:/wrk/project"]').click()`);
+  await evaluate(`openPinMenu('d:/wrk/project')`);
+  await assertBrowser(`document.querySelector('[data-action="pin-project"]').textContent==='取消置顶项目'`, '项目重新打开后菜单未显示取消置顶');
+  await evaluate(`document.querySelector('[data-action="pin-project"]').click();document.querySelector('[data-vcl-key="pin:d:/other/project"]').click()`);
   await waitFor(`mockState.pinnedProjects?.length===0`);
   await assertBrowser(`document.querySelector('.vcl-project-heading').dataset.vclKey==='project:d:/wrk/vscodexlayer' && !document.querySelector('[data-vcl-key="pin:"]')`, '取消置顶未恢复排序或未分类可置顶');
   await evaluate(`document.querySelector('[data-vcl-key="thread:thread-0"]').click()`);

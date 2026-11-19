@@ -423,6 +423,7 @@ class Navigation {
     action('归档全部聊天…', 'archive-project', () => this.archiveProject(group));
     menu.lastElementChild.disabled = !!this.batchArchive || !this.hasLoaded || !!this.loading
       || !selectArchiveThreads(this.threads, group.key).length;
+    action(group.pinned ? '取消置顶项目' : '置顶项目', 'pin-project', () => this.setProjectPin(group, !group.pinned));
     if (group.registered) action('移除添加记录', 'remove-project', () => this.removeProject(group));
     this.rail.append(menu); this.projectMenu = menu;
     const rect = heading.getBoundingClientRect(), size = menu.getBoundingClientRect();
@@ -630,11 +631,11 @@ class Navigation {
     if (this.disposed) return;
     this.status.classList.add('vcl-error'); this.status.textContent = error.message || '聊天列表读取失败，可刷新重试或返回原版界面。';
   }
-  toggleProjectPin(group) {
+  setProjectPin(group, enabled) {
     const pins = this.state.pinnedProjects ?? [];
-    this.state.pinnedProjects = group.pinned
-      ? pins.filter((project) => normalizePath(project.path) !== group.key)
-      : [...pins, { path: group.path, name: group.name }];
+    if (pins.some((project) => normalizePath(project.path) === group.key) === enabled) return;
+    this.state.pinnedProjects = enabled ? [...pins, { path: group.path, name: group.name }]
+      : pins.filter((project) => normalizePath(project.path) !== group.key);
     this.render(); this.persist();
   }
   closeMenuAnchor() {
@@ -810,7 +811,7 @@ class Navigation {
         projectRow.append(readAll);
       }
       if (!archived && group.path) {
-        const pin = iconButton('pin', group.pinned ? '取消置顶项目' : '置顶项目', () => this.toggleProjectPin(group));
+        const pin = iconButton('pin', group.pinned ? '取消置顶项目' : '置顶项目', () => this.setProjectPin(group, !group.pinned));
         pin.dataset.vclKey = `pin:${group.key}`; pin.classList.add('vcl-project-pin');
         pin.classList.toggle('vcl-pinned', group.pinned); pin.setAttribute('aria-pressed', String(group.pinned));
         projectRow.append(pin);
